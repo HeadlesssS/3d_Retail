@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Store walkthrough</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; }   /* touch-action: none = the browser must not scroll/zoom on finger drags */
+  html, body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+  /* Click-to-start screen. Hidden while the mouse is captured. */
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+             justify-content: center; gap: 8px; background: rgba(0,0,0,.65); color: #fff; text-align: center; cursor: pointer; }
+  #overlay h1 { margin: 0; font-size: 1.6rem; }
+  #overlay p { margin: 2px 0; opacity: .85; }
+  #status { font-weight: 700; color: #7fe3d6; }
+  #crosshair { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px;
+               border-radius: 50%; background: #fff; mix-blend-mode: difference; pointer-events: none; }
+  #hud { position: fixed; left: 12px; top: 12px; color: #fff; font-size: .85rem; line-height: 1.5;
+         text-shadow: 0 1px 3px #000; pointer-events: none; }
+  /* Edit-mode panel: only visible while rearranging a shelf. */
+  #edit { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); display: none; gap: 10px;
+          align-items: center; flex-wrap: wrap; justify-content: center; max-width: 92vw; padding: 10px 14px;
+          background: rgba(20,28,34,.88); color: #fff; border-radius: 12px; font-size: .9rem; }
+  #edit button { font: inherit; font-weight: 700; padding: 7px 12px; border-radius: 8px; border: 0; cursor: pointer;
+                 background: #2b3a44; color: #fff; }
+  #edit button#done { background: #3ad1c0; color: #06201d; }
+  /* Basket line (bottom-left) and the checkout "cashier screen". */
+  #basketInfo { position: fixed; left: 12px; bottom: 12px; color: #fff; font-size: .85rem; pointer-events: none;
+                text-shadow: 0 1px 3px #000; max-width: 60vw; }
+  #checkout { position: fixed; right: 4vw; top: 50%; transform: translateY(-50%); width: min(380px, 92vw); display: none;
+              padding: 16px; background: rgba(20,28,34,.92); color: #fff; border-radius: 14px; font-size: .92rem; }
+  #checkout h2 { margin: 0 0 8px; font-size: 1.1rem; }
+  #coList { list-style: none; margin: 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+  #coList li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid rgba(255,255,255,.12); }
+  #coList .nm { flex: 1; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+  #checkout button { font: inherit; font-weight: 700; padding: 7px 12px; border-radius: 8px; border: 0; cursor: pointer;
+                     background: #2b3a44; color: #fff; }
+  #checkout button:disabled { opacity: .4; cursor: default; }
+  #checkout button#coPay { background: #3ad1c0; color: #06201d; }
+  #coTotal { margin: 10px 0; font-weight: 700; font-size: 1.05rem; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  #coMsg { min-height: 1.3em; margin: 8px 0 0; color: #7fe3d6; }
+  /* Vending machine panel, toast message, and power-up line. */
+  #vending { position: fixed; right: 4vw; top: 50%; transform: translateY(-50%); width: min(400px, 92vw); display: none;
+             padding: 16px; background: rgba(20,28,34,.92); color: #fff; border-radius: 14px; font-size: .92rem; }
+  #vending h2 { margin: 0 0 4px; font-size: 1.1rem; }
+  #vmList { list-style: none; margin: 8px 0; padding: 0; }
+  #vmList li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid rgba(255,255,255,.12); }
+  #vmList .nm { flex: 1; }
+  #vmList small { display: block; opacity: .7; }
+  #vending button { font: inherit; font-weight: 700; padding: 7px 12px; border-radius: 8px; border: 0; cursor: pointer;
+                    background: #3ad1c0; color: #06201d; }
+  #vending button#vmClose { background: #2b3a44; color: #fff; }
+  #vmMsg { min-height: 1.3em; color: #7fe3d6; margin: 6px 0 0; }
+  #toast { position: fixed; left: 50%; bottom: 64px; transform: translateX(-50%); display: none; padding: 8px 14px;
+           background: rgba(20,28,34,.92); color: #fff; border-radius: 10px; font-size: .9rem; pointer-events: none; }
+  #buffInfo { position: fixed; left: 12px; bottom: 36px; color: #ffd966; font-size: .85rem; pointer-events: none;
+              text-shadow: 0 1px 3px #000; }
+  /* Touch controls: only shown on phones/tablets while walking. The container ignores
+     touches itself (pointer-events: none) so dragging anywhere else still looks around. */
+  #touch { position: fixed; inset: 0; display: none; pointer-events: none; }
+  #touch > * { pointer-events: auto; }
+  #joy { position: absolute; left: 24px; bottom: 24px; width: 120px; height: 120px; border-radius: 50%;
+         background: rgba(255,255,255,.12); border: 2px solid rgba(255,255,255,.35); touch-action: none; }
+  #stick { position: absolute; left: 35px; top: 35px; width: 50px; height: 50px; border-radius: 50%;
+           background: rgba(255,255,255,.55); pointer-events: none; }
+  #acts { position: absolute; right: 16px; bottom: 20px; display: grid; grid-template-columns: repeat(2, 66px); gap: 10px; }
+  .tbtn { height: 66px; border-radius: 50%; border: 2px solid rgba(255,255,255,.4); background: rgba(20,28,34,.65);
+          color: #fff; font: 700 .78rem system-ui, sans-serif; touch-action: none; padding: 0; }
+  .tbtn:active { background: rgba(58,209,192,.7); }
+  #jump { grid-column: 1 / 3; height: 56px; border-radius: 28px; font-size: .9rem; }
+  /* On touch screens, lift the text lines above the joystick. */
+  @media (pointer: coarse) {
+    #basketInfo { bottom: 158px; max-width: 46vw; }
+    #buffInfo { bottom: 196px; }
+    #toast { bottom: 170px; }
+  }
+</style>
+
+<!-- Import map: tells the browser where "three" lives, so main.js can write
+     `import * as THREE from 'three'`. Pinned to one exact version so it never changes under you. -->
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+  <div id="overlay">
+    <h1>Store walkthrough</h1>
+    <p id="status">Loading model…</p>
+    <p id="touchHelp" style="display:none">Left circle: move (push to the edge to run) · drag the screen to look · aim the dot at something, then tap Use / Grab · landscape works best</p>
+    <p class="kb">Click to start · WASD or arrow keys move (←/→ turn) · Space jump · Shift run · Mouse look · Esc release mouse</p>
+    <p class="kb">1–6 jump to floor · R respawn · [ ] change player size</p>
+    <p class="kb">Look at a product: F picks it up into your basket · X puts the last one back</p>
+    <p class="kb">Look at a shelf: E rearranges it · Look at the counter: E checks out</p>
+    <p class="kb">Vending machine (back wall): E to buy a drink · F grab the can · Q drink it</p>
+  </div>
+  <div id="crosshair"></div>
+  <div id="edit">
+    <span id="editMsg"></span>
+    <button id="shuffle">Shuffle</button>
+    <button id="reset">Reset shelf</button>
+    <button id="done">Done (E)</button>
+  </div>
+  <div id="touch">
+    <div id="joy"><div id="stick"></div></div>
+    <div id="acts">
+      <button class="tbtn" data-key="KeyQ">Drink</button>
+      <button class="tbtn" data-key="KeyX">Put back</button>
+      <button class="tbtn" data-key="KeyE">Use</button>
+      <button class="tbtn" data-key="KeyF">Grab</button>
+      <button class="tbtn" id="jump">Jump</button>
+    </div>
+  </div>
+  <div id="buffInfo"></div>
+  <div id="toast"></div>
+  <div id="vending">
+    <h2>Vending machine</h2>
+    <div id="vmWallet"></div>
+    <ul id="vmList"></ul>
+    <button id="vmClose">Close</button>
+    <p id="vmMsg"></p>
+  </div>
+  <div id="basketInfo"></div>
+  <div id="checkout">
+    <h2>Checkout</h2>
+    <ul id="coList"></ul>
+    <div id="coTotal"></div>
+    <div class="row">
+      <button id="coPay">Pay</button>
+      <button id="coBack">Keep shopping</button>
+      <button id="coRestock">Restock store</button>
+    </div>
+    <p id="coMsg"></p>
+  </div>
+  <div id="hud"><div id="floor"></div><div id="look"></div></div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
