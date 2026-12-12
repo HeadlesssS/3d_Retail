@@ -35,9 +35,10 @@ PHONE / TABLET
   Fullscreen/landscape lock is requested on tap where the browser allows it.
 
 MODEL: your updated file is building_1.glb. Rename it to building.glb and put it
-  in this folder (replacing the old one). It is ~91 MB: fine locally, far too big to
-  host or open on a phone. Before sharing, shrink the textures (40 images) in Blender
-  or with the free `gltf-transform` tool.
+  in this folder (replacing the old one). The checked-in model is optimized to fit
+  Vercel Hobby's 100 MB static-file limit. Keep building.glb out of Git LFS so
+  Vercel deploys the actual model instead of the small LFS pointer file. It is
+  still a large download on phones.
 
 LEVEL 1 (the floor with the half-floor you added)
   East half  = AURUM boutique (jewellery.js): dark marble, brass, warm spotlights,
@@ -128,9 +129,8 @@ DECISIONS (and why)
 
 KNOWN LIMITS OF THIS FIRST VERSION
   - Desktop only (no touch controls).
-  - building.glb is 46 MB; fine locally, too big to host as one page. Most of
-    the weight is furniture meshes (for example a 143k-vertex text mesh in the
-    checkout counter). Shrink it before sharing online.
+  - building.glb is about 89 MB; it fits Vercel Hobby's static-file limit, but
+    loading it can still take time on a slow connection.
   - Walls slide along world axes only, so slanted walls feel a bit sticky.
   - Bought items stay off the shelves until you press Restock (or refresh).
   - The checkout is a screen panel, not 3D items laid out on the counter yet.
