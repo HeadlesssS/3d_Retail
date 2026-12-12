@@ -77,6 +77,8 @@
     #buffInfo { bottom: 196px; }
     #toast { bottom: 170px; }
   }
+  /* Black screen used while the lift moves. */
+  #fade { position: fixed; inset: 0; background: #000; opacity: 0; transition: opacity .5s; pointer-events: none; z-index: 5; }
 </style>
 
 <!-- Import map: tells the browser where "three" lives, so main.js can write
@@ -97,6 +99,7 @@
     <p class="kb">1–6 jump to floor · R respawn · [ ] change player size</p>
     <p class="kb">Look at a product: F picks it up into your basket · X puts the last one back</p>
     <p class="kb">Look at a shelf: E rearranges it · Look at the counter: E checks out</p>
+    <p class="kb">Elevator (north-west corner, ground floor): look at it, E to call it, step in, E again to ride up to the Aurum lounge · or press 2</p>
     <p class="kb">Vending machine (back wall): E to buy a drink · F grab the can · Q drink it</p>
   </div>
   <div id="crosshair"></div>
@@ -116,6 +119,7 @@
       <button class="tbtn" id="jump">Jump</button>
     </div>
   </div>
+  <div id="fade"></div>
   <div id="buffInfo"></div>
   <div id="toast"></div>
   <div id="vending">

@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { buildJewellery } from './jewellery.js';   // the floor-1 boutique lives in its own file
 
 // ---------------------------------------------------------------------------
 // 1. SETTINGS - everything you are likely to tweak lives here.
@@ -31,12 +32,16 @@ const START_WALLET = 50;   // fake money for the checkout and the vending machin
 // Height (y) of each floor slab, taken from the model. Used for the 1-6 keys.
 const FLOOR_Y = [0, 10.4, 20.6, 30.7, 40.9, 51.0];
 const SPAWN = new THREE.Vector3(3, 0, 10);   // x, y, z where you start
+// Leftovers of the old staircase (a pole and a bar) stand exactly where the elevator now is,
+// so they are hidden (and not solid). Names in lowercase letters and digits only.
+// Delete a name here if you want that object back.
+const HIDE = ['cylinder002', 'cube059'];
 
 // Furniture is NOT solid by default (you walk through it). Solid furniture
 // means more raycasting work and the shelves have tight gaps; start simple.
 const COLLIDE_WITH_FURNITURE = false;
 // Top-level objects whose names start with these are treated as furniture.
-const FURNITURE = ['check out', 'coda fridge', 'japan vending', 'wooden display'];
+const FURNITURE = ['check out', 'coda fridge', 'japan vending', 'wooden display', 'inoxz', 'floating shelf'];
 
 // Glass using "transmission" makes the GPU render the scene twice. On a 6 GB
 // laptop GPU that is costly, so swap it for plain see-through plastic.
@@ -86,6 +91,7 @@ scene.add(sun);
 // 3. LOAD THE MODEL
 // ---------------------------------------------------------------------------
 let model = null;
+let jewel = null;   // the boutique (set after the model loads)
 const collidables = [];   // meshes the player can stand on / bump into
 const statusEl = document.getElementById('status');
 
@@ -103,6 +109,8 @@ new GLTFLoader().load(
 
     // Top-level children of the model = the objects in your Blender outliner.
     for (const child of model.children) {
+      const key = child.name.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (HIDE.includes(key)) { child.visible = false; continue; }          // old stair leftovers
       if (!COLLIDE_WITH_FURNITURE && isFurniture(child.name)) continue;
       child.traverse((o) => { if (o.isMesh) collidables.push(o); });
     }
@@ -130,6 +138,11 @@ new GLTFLoader().load(
     model.updateMatrixWorld(true);   // raycasts need up-to-date positions
     buildShelves();                  // add the fake products (section 8)
     buildVending();                  // lights for the vending machines (section 11)
+    jewel = buildJewellery({         // the floor-1 jewellery boutique (jewellery.js)
+      scene, floorY: FLOOR_Y[1],
+      solid: (mesh) => collidables.push(mesh),     // meshes the player cannot walk through
+      maxSpots: IS_TOUCH ? 3 : 8,                  // fewer spotlights on phones
+    });
     respawn();
     statusEl.textContent = `Ready - ${IS_TOUCH ? 'tap' : 'click'} anywhere to start`;
   },
@@ -145,8 +158,10 @@ const player = { pos: new THREE.Vector3(), vy: 0, yaw: 0, pitch: 0, onGround: fa
 
 function respawn(floor = 0) {
   // Start a little above the floor and let gravity drop us onto it.
-  player.pos.set(SPAWN.x, FLOOR_Y[floor] + S(1), SPAWN.z);
+  const at = (floor === 1 && jewel) ? jewel.elevator.arrival[1] : SPAWN;   // floor 1 = in front of the elevator
+  player.pos.set(at.x, FLOOR_Y[floor] + S(1), at.z);
   player.vy = 0;
+  if (floor === 1 && jewel) player.yaw = Math.PI;   // face south, into the lounge
 }
 
 const keys = {};
@@ -168,11 +183,12 @@ addEventListener('keydown', (e) => {
     if (mode === 'edit') exitEdit();
     else if (mode === 'checkout') exitCheckout();
     else if (mode === 'vending') exitVending();
-    else if (active()) {
+    else if (mode === 'walk' && active()) {
       scanLook();   // refresh what we are looking at right now
       if (targetShelf) enterEdit(shelves.find((s) => s.node === targetShelf));
       else if (targetCounter) enterCheckout();
       else if (targetVending) enterVending(targetVending);
+      else if (targetLift) useElevator();
     }
   }
   if (e.code === 'Escape') { if (mode === 'edit') exitEdit(); else if (mode === 'checkout') exitCheckout(); else if (mode === 'vending') exitVending(); }
@@ -306,6 +322,8 @@ let targetCounter = null;   // the checkout counter, if close enough
 let targetItem = -1;        // index of the product under the crosshair, or -1
 let targetVending = null;   // a vending machine, if close enough
 let targetCan = -1;         // id of a dispensed can sitting in a tray, or -1
+let targetLift = null;      // 'up' or 'down' if you look at a lift
+let targetJewel = null;     // info of the jewellery piece you look at
 
 function updateHud() {
   let nearest = 0;
@@ -318,7 +336,11 @@ function updateHud() {
 
   const name = scanLook();
   let text = name ? `Looking at: ${name}` : '';
-  if (targetItem >= 0) {
+  if (targetJewel) {
+    text = `${targetJewel.name}   -   ${targetJewel.desc}   -   ${money(targetJewel.price)}`;
+  } else if (targetLift) {
+    text = elevatorHint();
+  } else if (targetItem >= 0) {
     const d = items[targetItem].def;
     text = `${d.name}   ${money(d.price)}   -  ${press('F')} to add to basket   -  ${press('E')} to rearrange this shelf`;
   } else if (targetCan >= 0) {
@@ -334,7 +356,7 @@ function updateHud() {
 function scanLook() {
   camera.updateMatrixWorld();
   camera.getWorldDirection(_dir);
-  targetShelf = targetCounter = targetVending = null; targetItem = -1; targetCan = -1;
+  targetShelf = targetCounter = targetVending = null; targetItem = -1; targetCan = -1; targetLift = null; targetJewel = null;
   const hit = castRay(camera.position, _dir, S(15), [model], true);   // true = check every child mesh
   let name = '';
   if (hit) {
@@ -365,6 +387,18 @@ function scanLook() {
       let o = ch.object;
       while (o && o.userData.canId === undefined) o = o.parent;
       if (o) targetCan = o.userData.canId;
+    }
+  }
+  if (jewel) {
+    // Lift buttons. They are "solid" too, so allow an equal distance (a tiny margin) when comparing with walls.
+    const lm = castRay(camera.position, _dir, S(8), jewel.liftMeshes, true);
+    if (lm && (!wall || lm.distance <= wall.distance + 0.01)) targetLift = lm.object.userData.lift || null;
+    // Jewellery pieces (inside glass cases; the glass is not solid so it does not block this ray).
+    const jm = castRay(camera.position, _dir, S(9), jewel.pieces.map((q) => q.object), true);
+    if (jm && (!wall || jm.distance < wall.distance)) {
+      let o = jm.object;
+      while (o && !o.userData.jewel) o = o.parent;
+      if (o) targetJewel = o.userData.jewel;
     }
   }
   return name;
@@ -1064,7 +1098,86 @@ function syncTouchUi() {
 }
 
 // ---------------------------------------------------------------------------
-// 13. MAIN LOOP
+// 13. THE ELEVATOR - a real moving car in the old stair gap (north-west corner).
+//     Look at it and press E:
+//       outside, car elsewhere -> "call": the car comes to you, doors open
+//       outside, car here      -> open the doors (then step inside)
+//       inside the car         -> doors close, the car carries you to the other floor
+//     jewellery.js builds the car and doors; this section only animates them.
+// ---------------------------------------------------------------------------
+// A tiny animation helper: tween(seconds, fn) calls fn(0..1) every frame and returns a
+// promise that finishes at the end, so a sequence reads top to bottom with `await`.
+const tweens = [];
+function tween(seconds, fn) { return new Promise((resolve) => tweens.push({ t: 0, dur: seconds, fn, resolve })); }
+function updateTweens(dt) {
+  for (const w of tweens.slice()) {
+    w.t += dt;
+    const k = Math.min(1, w.t / w.dur);
+    w.fn(k);
+    if (k >= 1) { tweens.splice(tweens.indexOf(w), 1); w.resolve(); }
+  }
+}
+const ease = (k) => k * k * (3 - 2 * k);   // "smoothstep": starts and stops gently instead of abruptly
+const elev = { level: 0, busy: false, open: [0, 0] };   // floor the car is on; how open the doors are (0..1) on each floor
+
+function setDoors(level, open) {
+  const d = jewel.elevator.doors[level], from = elev.open[level], to = open ? 1 : 0;
+  return tween(0.8, (k) => {
+    const o = from + (to - from) * ease(k);
+    elev.open[level] = o;
+    d.panels.forEach((p, i) => { p.position.x = THREE.MathUtils.lerp(d.closedX[i], d.openX[i], o); p.updateMatrixWorld(true); });
+  });
+}
+function moveCar(toLevel, carryPlayer) {
+  const E = jewel.elevator, y0 = E.car.position.y, y1 = E.stops[toLevel];
+  return tween(Math.max(1.5, Math.abs(y1 - y0) * 0.3), (k) => {   // about 3 seconds for a full floor
+    E.car.position.y = THREE.MathUtils.lerp(y0, y1, ease(k));
+    E.car.updateMatrixWorld(true);                                 // collision uses the car's current position
+    if (carryPlayer) { player.pos.y = E.car.position.y; camera.position.y = player.pos.y + S(EYE); }   // the player rides along
+  }).then(() => { elev.level = toLevel; });
+}
+const levelOf = () => (player.pos.y > FLOOR_Y[1] - 5 ? 1 : 0);   // which floor am I on? (0 = ground, 1 = lounge)
+function insideCar() {
+  const E = jewel.elevator;
+  return Math.abs(player.pos.x - E.cx) < E.half && Math.abs(player.pos.z - E.cz) < E.half && Math.abs(player.pos.y - E.car.position.y) < 1.5;
+}
+function elevatorHint() {   // the line shown when you look at the lift
+  const me = levelOf();
+  if (insideCar()) return `${press('E')} to ride to ${me === 0 ? 'Level 1: the Aurum lounge' : 'the ground floor'}`;
+  if (elev.level !== me) return `${press('E')} to call the lift`;
+  return elev.open[me] > 0.5 ? `step inside, then ${press('E')} to travel` : `${press('E')} to open the lift doors`;
+}
+async function useElevator() {
+  if (!jewel || elev.busy || mode !== 'walk') return;   // ignore presses while it is already moving
+  elev.busy = true;
+  const me = levelOf();
+  try {
+    if (insideCar()) {                                   // ride to the other floor
+      const to = 1 - me;
+      mode = 'ride';                                     // freeze walking while the car moves
+      await setDoors(me, false);
+      beep(988, 0.2, 'sine', 0.07);
+      await moveCar(to, true);
+      beep(988, 0.25, 'sine', 0.08); beep(1318, 0.35, 'sine', 0.07, 0.15);   // arrival "ding"
+      await setDoors(to, true);
+      toast(to === 1 ? 'Level 1  -  Aurum Lounge' : 'Ground floor', 2500);
+    } else if (elev.level === me) {                      // the car is here
+      if (elev.open[me] < 0.5) await setDoors(me, true); else toast('Step inside, then press E again');
+    } else {                                             // the car is on the other floor: call it
+      toast('The lift is on its way...', 2500);
+      if (elev.open[elev.level] > 0) await setDoors(elev.level, false);
+      await moveCar(me, false);
+      beep(988, 0.25, 'sine', 0.08);
+      await setDoors(me, true);
+    }
+  } finally {
+    elev.busy = false;
+    if (mode === 'ride') mode = 'walk';                  // always hand control back
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 14. MAIN LOOP
 // ---------------------------------------------------------------------------
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
@@ -1082,6 +1195,7 @@ renderer.setAnimationLoop(() => {
     if (mode === 'walk') update(dt);
     else if (mode === 'edit') updateEdit(dt);    // (checkout / vending: the camera just stays put)
     animateItems(dt);
+    updateTweens(dt);
     updateCans(dt);
     updateMachines(dt);
     if (++frame % 8 === 0) { updateHud(); updateBuffHud(); }   // not every frame: saves work
